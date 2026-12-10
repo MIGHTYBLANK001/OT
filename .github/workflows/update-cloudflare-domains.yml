@@ -17,49 +17,62 @@ jobs:
 
       - name: Fetch and merge
         run: |
+          DOMAIN_LIMIT=5
+          IP_LIMIT=3
+
           mkdir -p tmp
           : > IP
 
-          # 域名
-          curl -fsSL https://vps789.com/openApi/cfIpTop20 \
-            | jq -r '.data.good[].ip' \
+          # 统一格式：去空白 -> 去空行 -> 地址#地址 -> 去重 -> 保留前 N 条
+          fmt() {
+            sed 's/[[:space:]]//g' "$1" \
+              | grep -v '^$' \
+              | awk -F'#' '{print $1 "#" $1}' \
+              | awk '!a[$0]++' \
+              | head -n "$2"
+          }
+
+          # 接口只请求一次
+          VPS_TOP=$(curl -fsSL https://vps789.com/openApi/cfIpTop20 || echo '{}')
+          VPS_API=$(curl -fsSL https://vps789.com/openApi/cfIpApi || echo '{}')
+
+          # ========== 域名 ==========
+          echo "$VPS_TOP" \
+            | jq -r '.data.good[].ip // empty' \
             | grep -vP '^\d+\.\d+\.\d+\.\d+$' > tmp/02-vps789-domain.txt || true
 
           curl -fsSL https://cf.090227.xyz/#/domains \
             | sed -n '/copyBtn/s/.*data-copy="\([^"]*\)".*/\1/p' > tmp/03-cf090227-domain.txt || true
-
-          curl -fsSL https://vps789.com/openApi/cfIpTop20 \
-            | jq -r '.data.good[].ip' \
-            | grep -vP '\d+\.\d+\.\d+\.\d+' \
-            | head -n 5 > tmp/04-vps789-top5-domain.txt || true
 
           curl -fsSL https://ipdb.030101.xyz/bestdomain \
             | sed -n '/优选官方IP域名/,/<\/blockquote>/s/.*<span class="highlight">\([^<]*\)<\/span>.*/\1/p' > tmp/05-ipdb030101-domain.txt || true
 
           curl -fsSL https://www.wetest.vip/page/cloudflare/cname.html \
             | grep -oP '(?<=<td data-label="地址名称">)[^<]+' \
-            | sed 's/^\*/bestcf/' \
-            | head -n 5 > tmp/06-wetest-domain.txt || true
+            | sed 's/^\*/bestcf/' > tmp/06-wetest-domain.txt || true
 
+          # ========== IP ==========
           # 运营商 IP
-          curl -fsSL https://vps789.com/openApi/cfIpApi | jq -r '.data.CM[].ip' > tmp/cmcc-ip.txt || true
-          curl -fsSL https://vps789.com/openApi/cfIpApi | jq -r '.data.CU[].ip' > tmp/cucc-ip.txt || true
-          curl -fsSL https://vps789.com/openApi/cfIpApi | jq -r '.data.CT[].ip' > tmp/ctcc-ip.txt || true
+          echo "$VPS_API" | jq -r '.data.CM[].ip // empty' > tmp/cmcc-ip.txt || true
+          echo "$VPS_API" | jq -r '.data.CU[].ip // empty' > tmp/cucc-ip.txt || true
+          echo "$VPS_API" | jq -r '.data.CT[].ip // empty' > tmp/ctcc-ip.txt || true
 
           # 最佳 IP
-          curl -fsSL https://vps789.com/openApi/cfIpTop20 \
-            | jq -r '.data.good[].ip' \
-            | grep -P '^\d+\.\d+\.\d+\.\d+$' \
-            | head -n 5 > tmp/bestcf-ip.txt || true
+          echo "$VPS_TOP" \
+            | jq -r '.data.good[].ip // empty' \
+            | grep -P '^\d+\.\d+\.\d+\.\d+$' > tmp/bestcf-ip.txt || true
 
-          # 统一格式：地址#地址
-          for f in tmp/*.txt; do
+          # ========== 合并 ==========
+          # 域名：每个来源保留前 5 条
+          for f in tmp/*-domain.txt; do
             [ -f "$f" ] || continue
-            sed 's/[[:space:]]//g' "$f" \
-              | grep -v '^$' \
-              | awk -F'#' '{print $1 "#" $1}' \
-              | awk '!a[$0]++' \
-              | head -n 5 >> IP
+            fmt "$f" "$DOMAIN_LIMIT" >> IP
+          done
+
+          # IP：每个来源保留前 3 条
+          for f in tmp/*-ip.txt; do
+            [ -f "$f" ] || continue
+            fmt "$f" "$IP_LIMIT" >> IP
           done
 
           # 全局去重
