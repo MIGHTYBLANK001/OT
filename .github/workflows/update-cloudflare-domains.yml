@@ -29,172 +29,129 @@ jobs:
           mkdir -p tmp
           : > IP
 
-          # 下载失败不影响其他来源
+          # 下载函数
           fetch() {
-            local url="$1"
-            local output="$2"
-
-            curl -fsSL \
-              --connect-timeout 10 \
-              --max-time 30 \
-              --retry 2 \
-              --retry-delay 2 \
-              "$url" -o "$output" \
-              || {
-                echo "下载失败: $url"
-                : > "$output"
-              }
+            curl -fsSL --connect-timeout 10 --max-time 30 \
+              --retry 2 "$1" -o "$2" 2>/dev/null || : > "$2"
           }
 
-          # 统一格式：去空白 -> 去空行 -> 地址#地址 -> 去重 -> 限量
+          # 统一格式及去重
           fmt() {
-            sed 's/\r//g; s/[[:space:]]//g' "$1" \
-              | grep -v '^$' \
-              | awk -F'#' 'NF {print $1 "#" $1}' \
-              | awk '!a[$0]++' \
-              | head -n "$2"
+            awk '
+              {
+                gsub(/\r/, "")
+                gsub(/[[:space:]]/, "")
+                if ($0 != "") print $0
+              }
+            ' "$1" |
+            awk -F'#' 'NF && $1 != "" {print $1 "#" $1}' |
+            awk '!a[$0]++' |
+            head -n "$2" || true
           }
 
-          # ========== VPS789 接口，只请求一次 ==========
+          # ========== VPS789 接口 ==========
 
           VPS_TOP=$(curl -fsSL --connect-timeout 10 --max-time 30 \
-            https://vps789.com/openApi/cfIpTop20 || echo '{}')
+            https://vps789.com/openApi/cfIpTop20 2>/dev/null || echo '{}')
 
           VPS_API=$(curl -fsSL --connect-timeout 10 --max-time 30 \
-            https://vps789.com/openApi/cfIpApi || echo '{}')
+            https://vps789.com/openApi/cfIpApi 2>/dev/null || echo '{}')
 
-          # ========== 域名来源 ==========
+          # ========== 域名 ==========
 
           # VPS789
-          echo "$VPS_TOP" \
-            | jq -r '.data.good[]?.ip // empty' \
-            | grep -vP '^\d+\.\d+\.\d+\.\d+$' \
+          jq -r '.data.good[]?.ip // empty' <<< "$VPS_TOP" 2>/dev/null |
+            awk '!/^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/' \
             > tmp/01-vps789-domain.txt || true
 
-          # CMLiussss
-          fetch \
-            "https://cf.090227.xyz/" \
-            tmp/02-cmliu-page.html
-
+          # 090227
+          fetch "https://cf.090227.xyz/" tmp/02-page.html
           sed -n '/copyBtn/s/.*data-copy="\([^"]*\)".*/\1/p' \
-            tmp/02-cmliu-page.html \
-            > tmp/02-cmliu-domain.txt || true
+            tmp/02-page.html > tmp/02-cf090227-domain.txt || true
 
           # IPDB
-          fetch \
-            "https://ipdb.030101.xyz/bestdomain" \
-            tmp/03-ipdb-page.html
-
+          fetch "https://ipdb.030101.xyz/bestdomain" tmp/03-page.html
           sed -n '/优选官方IP域名/,/<\/blockquote>/s/.*<span class="highlight">\([^<]*\)<\/span>.*/\1/p' \
-            tmp/03-ipdb-page.html \
-            > tmp/03-ipdb-domain.txt || true
+            tmp/03-page.html > tmp/03-ipdb-domain.txt || true
 
           # WeTest
-          fetch \
-            "https://www.wetest.vip/page/cloudflare/cname.html" \
-            tmp/04-wetest-page.html
+          fetch "https://www.wetest.vip/page/cloudflare/cname.html" tmp/04-page.html
+          grep -oP '(?<=<td data-label="地址名称">)[^<]+' tmp/04-page.html 2>/dev/null |
+            sed 's/^\*/bestcf/' > tmp/04-wetest-domain.txt || true
 
-          grep -oP '(?<=<td data-label="地址名称">)[^<]+' \
-            tmp/04-wetest-page.html \
-            | sed 's/^\*/bestcf/' \
-            > tmp/04-wetest-domain.txt || true
-
-          # BestCF 聚合域名
-          fetch \
-            "https://bestcf.tools12345.com/domain/mini.txt" \
+          # BestCF
+          fetch "https://bestcf.tools12345.com/domain/mini.txt" \
             tmp/05-bestcf-domain.txt
 
-          # ========== IP 来源 ==========
+          # ========== IP ==========
 
-          # VPS789 三网 IP
-          echo "$VPS_API" \
-            | jq -r '.data.CM[]?.ip // empty' \
+          # VPS789 三网
+          jq -r '.data.CM[]?.ip // empty' <<< "$VPS_API" 2>/dev/null \
             > tmp/01-cmcc-ip.txt || true
 
-          echo "$VPS_API" \
-            | jq -r '.data.CU[]?.ip // empty' \
+          jq -r '.data.CU[]?.ip // empty' <<< "$VPS_API" 2>/dev/null \
             > tmp/02-cucc-ip.txt || true
 
-          echo "$VPS_API" \
-            | jq -r '.data.CT[]?.ip // empty' \
+          jq -r '.data.CT[]?.ip // empty' <<< "$VPS_API" 2>/dev/null \
             > tmp/03-ctcc-ip.txt || true
 
           # VPS789 最佳 IP
-          echo "$VPS_TOP" \
-            | jq -r '.data.good[]?.ip // empty' \
-            | grep -P '^\d+\.\d+\.\d+\.\d+$' \
+          jq -r '.data.good[]?.ip // empty' <<< "$VPS_TOP" 2>/dev/null |
+            grep -P '^\d+\.\d+\.\d+\.\d+$' \
             > tmp/04-bestcf-ip.txt || true
 
-          # SVIP 高速优选 IP
-          fetch \
-            "https://ips.gaoji.uk/best_ips.txt" \
+          # SVIP
+          fetch "https://ips.gaoji.uk/best_ips.txt" \
             tmp/05-svip-ip.txt
 
-          # CFYes 聚合 IP
-          fetch \
-            "https://bestcf.tools12345.com/cfyes/ipv4.txt" \
+          # CFYes
+          fetch "https://bestcf.tools12345.com/cfyes/ipv4.txt" \
             tmp/06-cfyes-ip.txt
 
-          # ========== 合并域名 ==========
+          # ========== 域名合并 ==========
 
-          echo "========== 域名合并 =========="
-
-          DOMAIN_COUNT=0
+          : > tmp/domain-all.txt
 
           for f in tmp/*-domain.txt; do
             [ -f "$f" ] || continue
-
-            fmt "$f" "$DOMAIN_LIMIT" >> IP
+            fmt "$f" "$DOMAIN_LIMIT" >> tmp/domain-all.txt
           done
 
-          # 域名统一限制 15 条
-          awk '!a[$0]++' IP \
-            | head -n "$DOMAIN_TOTAL" \
-            > tmp/domain-result.txt
+          awk '!a[$0]++' tmp/domain-all.txt |
+            head -n "$DOMAIN_TOTAL" > tmp/domain-result.txt || true
 
-          DOMAIN_COUNT=$(wc -l < tmp/domain-result.txt)
-
-          echo "域名数量: $DOMAIN_COUNT"
-
-          cp tmp/domain-result.txt tmp/final.txt
-
-          # ========== 合并 IP ==========
+          # ========== IP 合并 ==========
 
           : > tmp/ip-all.txt
 
           for f in tmp/*-ip.txt; do
             [ -f "$f" ] || continue
-
             echo "处理 IP 来源: $f"
             fmt "$f" "$IP_LIMIT" >> tmp/ip-all.txt
           done
 
-          # IP 全局去重，最多 15 条
-          awk '!a[$0]++' tmp/ip-all.txt \
-            | head -n "$IP_TOTAL" \
-            > tmp/ip-result.txt
+          awk '!a[$0]++' tmp/ip-all.txt |
+            head -n "$IP_TOTAL" > tmp/ip-result.txt || true
 
-          IP_COUNT=$(wc -l < tmp/ip-result.txt)
+          # ========== 最终文件 ==========
 
-          echo "IP 数量: $IP_COUNT"
+          cat tmp/domain-result.txt tmp/ip-result.txt > IP
 
-          # ========== 最终合并 ==========
-
-          cat tmp/final.txt tmp/ip-result.txt > IP
-
-          # 最终全局去重
-          awk '!a[$0]++' IP > tmp/IP.tmp
-          mv tmp/IP.tmp IP
+          awk '!a[$0]++' IP > tmp/final.txt
+          mv tmp/final.txt IP
 
           echo "================================"
-          echo "域名数量: $DOMAIN_COUNT"
-          echo "IP 数量: $IP_COUNT"
-          echo "最终总数: $(wc -l < IP)"
+          echo "域名数量: $(wc -l < tmp/domain-result.txt)"
+          echo "IP 数量: $(wc -l < tmp/ip-result.txt)"
+          echo "最终数量: $(wc -l < IP)"
           echo "================================"
+
+          cat IP
 
           rm -rf tmp
 
       - name: Commit and push
+        shell: bash
         run: |
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git config user.name "github-actions[bot]"
