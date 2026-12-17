@@ -20,9 +20,6 @@ jobs:
         run: |
           set -u
 
-          DOMAIN_TOTAL=10
-          IP_TOTAL=10
-
           mkdir -p tmp
 
           # 下载函数：单个来源失败不影响其他来源
@@ -31,40 +28,79 @@ jobs:
               --retry 2 "$1" -o "$2" 2>/dev/null || : > "$2"
           }
 
-          # ========== 域名来源 ==========
+          # ========== 固定域名 ==========
 
-          fetch "https://bestcf.tools12345.com/domain/mini.txt" \
-            tmp/01-bestdomain-mini.txt
+          cat > tmp/fixed-domains.txt <<'EOF'
+          www.visa.cn
+          mfa.gov.ua
+          www.shopify.com
+          store.ubi.com
+          staticdelivery.nexusmods.com
+          time.is
+          icook.hk
+          icook.tw
+          EOF
 
-          fetch "https://bestcf.tools12345.com/vps789/top10.txt" \
-            tmp/02-vps789-top10.txt
+          # ========== 域名采集来源 ==========
 
-          # ========== IP 来源 ==========
+          fetch "https://bestcf.tools12345.com/vps789/top100.txt" \
+            tmp/01-vps789-top100.txt
 
-          fetch "https://bestcf.tools12345.com/wetest/ipv4.txt" \
-            tmp/01-wetest-ip.txt
+          fetch "https://bestcf.tools12345.com/domain/qms/all.txt" \
+            tmp/02-qms-all.txt
 
-          fetch "https://bestcf.tools12345.com/uouin/all.txt" \
-            tmp/02-uouin-ip.txt
+          fetch "https://bestcf.tools12345.com/domain/ygkkk/all.txt" \
+            tmp/03-ygkkk-all.txt
 
-          # 从每个来源自己的排序列表中间开始，向两侧扩展。
-          # 多来源轮流取值，避免单一来源占满名额；全局去重后最多取 10 条。
+          # ========== IP 采集来源 ==========
+
+          fetch "https://bestcf.tools12345.com/xinyitang3/ipv4.txt" \
+            tmp/01-xinyitang3-ip.txt
+
+          fetch "https://bestcf.tools12345.com/luoli/all.txt" \
+            tmp/02-luoli-ip.txt
+
+          fetch "https://bestcf.tools12345.com/gslege/Cfxyz.txt" \
+            tmp/03-gslege-ip.txt
+
+          # 每个来源独立从排序列表中间向两侧取 5 条。
+          # 固定域名优先写入；所有来源全局去重；不设置最终总量上限。
           select_centered() {
-            local total="$1"
+            local per_source="$1"
             local output="$2"
-            shift 2
+            local fixed_file="$3"
+            shift 3
 
-            python3 - "$total" "$output" "$@" <<'PY'
+            python3 - "$per_source" "$output" "$fixed_file" "$@" <<'PY'
           import sys
 
-          limit = int(sys.argv[1])
+          per_source = int(sys.argv[1])
           output = sys.argv[2]
-          paths = sys.argv[3:]
+          fixed_file = sys.argv[3]
+          paths = sys.argv[4:]
 
-          sources = []
+          result = []
+          seen_global = set()
+
+          def add(value):
+              value = value.strip()
+              if value and value not in seen_global:
+                  seen_global.add(value)
+                  result.append(value)
+
+          # 固定域名不参与每来源 5 条的限制
+          try:
+              with open(fixed_file, encoding="utf-8-sig") as f:
+                  for line in f:
+                      value = line.replace("\r", "").strip()
+                      if value:
+                          add(value.split("#", 1)[0].strip())
+          except OSError:
+              pass
+
           for path in paths:
               values = []
-              seen = set()
+              seen_source = set()
               try:
                   with open(path, encoding="utf-8-sig") as f:
                       for line in f:
@@ -72,13 +108,14 @@ jobs:
                           if not value:
                               continue
                           value = value.split("#", 1)[0].strip()
-                          if value and value not in seen:
-                              seen.add(value)
+                          if value and value not in seen_source:
+                              seen_source.add(value)
                               values.append(value)
               except OSError:
-                  pass
+                  print(f"来源读取失败，跳过: {path}")
+                  continue
 
-              # 偶数条时先取中间偏左，再取中间偏右；之后逐步向两侧扩展。
+              # 中间向两侧扩展：偶数条先取中间偏左，再取中间偏右
               n = len(values)
               order = []
               left, right = (n - 1) // 2, n // 2
@@ -90,50 +127,47 @@ jobs:
                       if right != left + 1:
                           order.append(values[right])
                       right += 1
-              sources.append(order)
 
-          result = []
-          seen_global = set()
-          depth = 0
-          while len(result) < limit:
-              added = False
-              for source in sources:
-                  if depth < len(source):
-                      value = source[depth]
-                      if value not in seen_global:
-                          seen_global.add(value)
-                          result.append(value)
-                          added = True
-                          if len(result) >= limit:
-                              break
-              if not added and all(depth >= len(source) for source in sources):
-                  break
-              depth += 1
+              source_added = 0
+              for value in order:
+                  before = len(result)
+                  add(value)
+                  if len(result) > before:
+                      source_added += 1
+                  if source_added >= per_source:
+                      break
+
+              print(f"{path}: 取出 {source_added} 条（来源有效数据 {n} 条）")
 
           with open(output, "w", encoding="utf-8") as f:
               for value in result:
                   f.write(f"{value}#{value}\n")
-          print(f"{output}: {len(result)} 条")
+
+          print(f"{output}: 去重后共 {len(result)} 条")
           PY
           }
 
-          # ========== 分别合并域名和 IP ==========
+          # ========== 分别生成域名和 IP ==========
 
-          select_centered "$DOMAIN_TOTAL" tmp/domain-result.txt \
-            tmp/01-bestdomain-mini.txt \
-            tmp/02-vps789-top10.txt
+          : > tmp/no-fixed-domains.txt
+          select_centered 5 tmp/domain-result.txt tmp/fixed-domains.txt \
+            tmp/01-vps789-top100.txt \
+            tmp/02-qms-all.txt \
+            tmp/03-ygkkk-all.txt
 
-          select_centered "$IP_TOTAL" tmp/ip-result.txt \
-            tmp/01-wetest-ip.txt \
-            tmp/02-uouin-ip.txt
+          select_centered 5 tmp/ip-result.txt tmp/no-fixed-domains.txt \
+            tmp/01-xinyitang3-ip.txt \
+            tmp/02-luoli-ip.txt \
+            tmp/03-gslege-ip.txt
 
           # ========== 最终文件 ==========
 
           cat tmp/domain-result.txt tmp/ip-result.txt > IP
 
           echo "================================"
-          echo "域名数量: $(wc -l < tmp/domain-result.txt)"
-          echo "IP 数量: $(wc -l < tmp/ip-result.txt)"
+          echo "固定域名: 8 条（去重前）"
+          echo "域名总数: $(wc -l < tmp/domain-result.txt)"
+          echo "IP 总数: $(wc -l < tmp/ip-result.txt)"
           echo "最终数量: $(wc -l < IP)"
           echo "================================"
           cat IP
