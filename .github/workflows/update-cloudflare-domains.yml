@@ -20,92 +20,122 @@ jobs:
         run: |
           set -u
 
-          DOMAIN_LIMIT=10
-          IP_LIMIT=10
           DOMAIN_TOTAL=10
           IP_TOTAL=10
 
           mkdir -p tmp
-          : > IP
 
-          # 下载函数
+          # 下载函数：单个来源失败不影响其他来源
           fetch() {
             curl -fsSL --connect-timeout 10 --max-time 30 \
               --retry 2 "$1" -o "$2" 2>/dev/null || : > "$2"
           }
 
-          # 统一格式及去重
-          fmt() {
-            awk '
-              {
-                gsub(/\r/, "")
-                gsub(/[[:space:]]/, "")
-                if ($0 != "") print $0
-              }
-            ' "$1" |
-            awk -F'#' 'NF && $1 != "" {print $1 "#" $1}' |
-            awk '!a[$0]++' |
-            head -n "$2" || true
-          }
-
           # ========== 域名来源 ==========
 
-          # BestDomain 迷你版
           fetch "https://bestcf.tools12345.com/domain/mini.txt" \
             tmp/01-bestdomain-mini.txt
 
-          # VPS789 TOP 10
           fetch "https://bestcf.tools12345.com/vps789/top10.txt" \
             tmp/02-vps789-top10.txt
 
           # ========== IP 来源 ==========
 
-          # WeTest 三网 IPv4
           fetch "https://bestcf.tools12345.com/wetest/ipv4.txt" \
             tmp/01-wetest-ip.txt
 
-          # UOUIN 三网测速 IP
           fetch "https://bestcf.tools12345.com/uouin/all.txt" \
             tmp/02-uouin-ip.txt
 
-          # ========== 域名合并 ==========
+          # 从每个来源自己的排序列表中间开始，向两侧扩展。
+          # 多来源轮流取值，避免单一来源占满名额；全局去重后最多取 10 条。
+          select_centered() {
+            local total="$1"
+            local output="$2"
+            shift 2
 
-          : > tmp/domain-all.txt
+            python3 - "$total" "$output" "$@" <<'PY'
+          import sys
 
-          for f in tmp/*-domain.txt tmp/*-mini.txt tmp/*-top10.txt; do
-            [ -f "$f" ] || continue
-            fmt "$f" "$DOMAIN_LIMIT" >> tmp/domain-all.txt
-          done
+          limit = int(sys.argv[1])
+          output = sys.argv[2]
+          paths = sys.argv[3:]
 
-          awk '!a[$0]++' tmp/domain-all.txt |
-            head -n "$DOMAIN_TOTAL" > tmp/domain-result.txt || true
+          sources = []
+          for path in paths:
+              values = []
+              seen = set()
+              try:
+                  with open(path, encoding="utf-8-sig") as f:
+                      for line in f:
+                          value = line.replace("\\r", "").strip()
+                          if not value:
+                              continue
+                          value = value.split("#", 1)[0].strip()
+                          if value and value not in seen:
+                              seen.add(value)
+                              values.append(value)
+              except OSError:
+                  pass
 
-          # ========== IP 合并 ==========
+              # 偶数条时先取中间偏左，再取中间偏右；之后逐步向两侧扩展。
+              n = len(values)
+              order = []
+              left, right = (n - 1) // 2, n // 2
+              while left >= 0 or right < n:
+                  if left >= 0:
+                      order.append(values[left])
+                      left -= 1
+                  if right < n:
+                      if right != left + 1:
+                          order.append(values[right])
+                      right += 1
+              sources.append(order)
 
-          : > tmp/ip-all.txt
+          result = []
+          seen_global = set()
+          depth = 0
+          while len(result) < limit:
+              added = False
+              for source in sources:
+                  if depth < len(source):
+                      value = source[depth]
+                      if value not in seen_global:
+                          seen_global.add(value)
+                          result.append(value)
+                          added = True
+                          if len(result) >= limit:
+                              break
+              if not added and all(depth >= len(source) for source in sources):
+                  break
+              depth += 1
 
-          for f in tmp/*-ip.txt; do
-            [ -f "$f" ] || continue
-            echo "处理 IP 来源: $f"
-            fmt "$f" "$IP_LIMIT" >> tmp/ip-all.txt
-          done
+          with open(output, "w", encoding="utf-8") as f:
+              for value in result:
+                  f.write(f"{value}#{value}\\n")
+          print(f"{output}: {len(result)} 条")
+          PY
+          }
 
-          awk '!a[$0]++' tmp/ip-all.txt |
-            head -n "$IP_TOTAL" > tmp/ip-result.txt || true
+          # ========== 分别合并域名和 IP ==========
+
+          select_centered "$DOMAIN_TOTAL" tmp/domain-result.txt \
+            tmp/01-bestdomain-mini.txt \
+            tmp/02-vps789-top10.txt
+
+          select_centered "$IP_TOTAL" tmp/ip-result.txt \
+            tmp/01-wetest-ip.txt \
+            tmp/02-uouin-ip.txt
 
           # ========== 最终文件 ==========
 
           cat tmp/domain-result.txt tmp/ip-result.txt > IP
-
-          awk '!a[$0]++' IP > tmp/final.txt
-          mv tmp/final.txt IP
 
           echo "================================"
           echo "域名数量: $(wc -l < tmp/domain-result.txt)"
           echo "IP 数量: $(wc -l < tmp/ip-result.txt)"
           echo "最终数量: $(wc -l < IP)"
           echo "================================"
-
           cat IP
 
           rm -rf tmp
