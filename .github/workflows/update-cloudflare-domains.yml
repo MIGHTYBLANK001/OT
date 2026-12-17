@@ -68,7 +68,7 @@ jobs:
               try:
                   with open(path, encoding="utf-8-sig") as f:
                       for line in f:
-                          value = line.replace("\\r", "").strip()
+                          value = line.replace("\r", "").strip()
                           if not value:
                               continue
                           value = value.split("#", 1)[0].strip()
@@ -112,7 +112,7 @@ jobs:
 
           with open(output, "w", encoding="utf-8") as f:
               for value in result:
-                  f.write(f"{value}#{value}\\n")
+                  f.write(f"{value}#{value}\n")
           print(f"{output}: {len(result)} 条")
           PY
           }
