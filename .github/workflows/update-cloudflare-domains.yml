@@ -1,4 +1,3 @@
-
 name: Update Cloudflare Preferred Domains
 
 on:
@@ -21,10 +20,10 @@ jobs:
         run: |
           set -u
 
-          DOMAIN_LIMIT=5
-          IP_LIMIT=3
-          DOMAIN_TOTAL=15
-          IP_TOTAL=15
+          DOMAIN_LIMIT=10
+          IP_LIMIT=10
+          DOMAIN_TOTAL=10
+          IP_TOTAL=10
 
           mkdir -p tmp
           : > IP
@@ -49,70 +48,31 @@ jobs:
             head -n "$2" || true
           }
 
-          # ========== VPS789 接口 ==========
+          # ========== 域名来源 ==========
 
-          VPS_TOP=$(curl -fsSL --connect-timeout 10 --max-time 30 \
-            https://vps789.com/openApi/cfIpTop20 2>/dev/null || echo '{}')
-
-          VPS_API=$(curl -fsSL --connect-timeout 10 --max-time 30 \
-            https://vps789.com/openApi/cfIpApi 2>/dev/null || echo '{}')
-
-          # ========== 域名 ==========
-
-          # VPS789
-          jq -r '.data.good[]?.ip // empty' <<< "$VPS_TOP" 2>/dev/null |
-            awk '!/^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/' \
-            > tmp/01-vps789-domain.txt || true
-
-          # 090227
-          fetch "https://cf.090227.xyz/" tmp/02-page.html
-          sed -n '/copyBtn/s/.*data-copy="\([^"]*\)".*/\1/p' \
-            tmp/02-page.html > tmp/02-cf090227-domain.txt || true
-
-          # IPDB
-          fetch "https://ipdb.030101.xyz/bestdomain" tmp/03-page.html
-          sed -n '/优选官方IP域名/,/<\/blockquote>/s/.*<span class="highlight">\([^<]*\)<\/span>.*/\1/p' \
-            tmp/03-page.html > tmp/03-ipdb-domain.txt || true
-
-          # WeTest
-          fetch "https://www.wetest.vip/page/cloudflare/cname.html" tmp/04-page.html
-          grep -oP '(?<=<td data-label="地址名称">)[^<]+' tmp/04-page.html 2>/dev/null |
-            sed 's/^\*/bestcf/' > tmp/04-wetest-domain.txt || true
-
-          # BestCF
+          # BestDomain 迷你版
           fetch "https://bestcf.tools12345.com/domain/mini.txt" \
-            tmp/05-bestcf-domain.txt
+            tmp/01-bestdomain-mini.txt
 
-          # ========== IP ==========
+          # VPS789 TOP 10
+          fetch "https://bestcf.tools12345.com/vps789/top10.txt" \
+            tmp/02-vps789-top10.txt
 
-          # VPS789 三网
-          jq -r '.data.CM[]?.ip // empty' <<< "$VPS_API" 2>/dev/null \
-            > tmp/01-cmcc-ip.txt || true
+          # ========== IP 来源 ==========
 
-          jq -r '.data.CU[]?.ip // empty' <<< "$VPS_API" 2>/dev/null \
-            > tmp/02-cucc-ip.txt || true
+          # WeTest 三网 IPv4
+          fetch "https://bestcf.tools12345.com/wetest/ipv4.txt" \
+            tmp/01-wetest-ip.txt
 
-          jq -r '.data.CT[]?.ip // empty' <<< "$VPS_API" 2>/dev/null \
-            > tmp/03-ctcc-ip.txt || true
-
-          # VPS789 最佳 IP
-          jq -r '.data.good[]?.ip // empty' <<< "$VPS_TOP" 2>/dev/null |
-            grep -P '^\d+\.\d+\.\d+\.\d+$' \
-            > tmp/04-bestcf-ip.txt || true
-
-          # SVIP
-          fetch "https://ips.gaoji.uk/best_ips.txt" \
-            tmp/05-svip-ip.txt
-
-          # CFYes
-          fetch "https://bestcf.tools12345.com/cfyes/ipv4.txt" \
-            tmp/06-cfyes-ip.txt
+          # UOUIN 三网测速 IP
+          fetch "https://bestcf.tools12345.com/uouin/all.txt" \
+            tmp/02-uouin-ip.txt
 
           # ========== 域名合并 ==========
 
           : > tmp/domain-all.txt
 
-          for f in tmp/*-domain.txt; do
+          for f in tmp/*-domain.txt tmp/*-mini.txt tmp/*-top10.txt; do
             [ -f "$f" ] || continue
             fmt "$f" "$DOMAIN_LIMIT" >> tmp/domain-all.txt
           done
