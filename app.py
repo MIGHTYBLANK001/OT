@@ -81,8 +81,7 @@ def pid_of(binary):
         try:
             if (p / "cmdline").read_bytes().split(b"\0", 1)[0].decode() == str(binary):
                 return int(p.name)
-        except OSError:
-            pass
+        except OSError: pass
 
 
 def run(binary, args, log, restart=False):
