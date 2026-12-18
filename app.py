@@ -132,8 +132,12 @@ def setup():
             raise RuntimeError(check.stderr or check.stdout or "sing-box config validation failed")
         stamp.write_text(digest)
     sbpid = run(sb, ["run", "-c", str(cfg)], "sing-box.log", changed)
+    token_hash = hashlib.sha256(token.encode()).hexdigest()
+    cf_stamp = BASE / "cf-token.sha256"
+    cf_changed = not cf_stamp.exists() or cf_stamp.read_text().strip() != token_hash
     cfpid = run(cf, ["tunnel", "--no-autoupdate", "--protocol", "auto", "run", "--token", token],
-                "cloudflared.log")
+                "cloudflared.log", cf_changed)
+    cf_stamp.write_text(token_hash)
     return uid, domain, path, sbpid, cfpid
 
 
