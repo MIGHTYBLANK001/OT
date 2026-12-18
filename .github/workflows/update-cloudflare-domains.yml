@@ -54,8 +54,8 @@ jobs:
           fetch "https://bestcf.tools12345.com/xinyitang3/ipv4.txt" \
             tmp/01-xinyitang3-ip.txt
 
-          fetch "https://bestcf.tools12345.com/luoli/all.txt" \
-            tmp/02-luoli-ip.txt
+          fetch "https://bestcf.tools12345.com/tiancheng/mini.txt" \
+            tmp/02-mini.txt
 
           fetch "https://bestcf.tools12345.com/gslege/Cfxyz.txt" \
             tmp/03-gslege-ip.txt
