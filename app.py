@@ -1,5 +1,4 @@
-
-import fcntl, hashlib, json, os, platform, re, signal, socket, subprocess, tarfile, time, urllib.request
+import hashlib, json, os, platform, re, signal, subprocess, tarfile, time, urllib.request
 from pathlib import Path
 from urllib.parse import urlencode
 import streamlit as st
@@ -76,192 +75,66 @@ def binary(repo, pattern, name):
     return path
 
 
-
-LOCK_FILE = BASE / "service.lock"
-CF_METRICS = "127.0.0.1:49312"
-LOG_LIMIT = 5 * 1024 * 1024
-
-
 def pid_of(binary):
-    """Find the process by its executable, ignoring zombies and unrelated wrappers."""
-    target = str(binary.resolve())
-    for entry in Path("/proc").iterdir():
-        if not entry.name.isdigit():
-            continue
-        try:
-            if (entry / "stat").read_text().split(") ", 1)[1].split()[0] == "Z":
-                continue
-            if os.path.realpath(entry / "exe") == target:
-                return int(entry.name)
-        except (OSError, ValueError, IndexError):
-            continue
-    return None
-
-
-def port_ready(port=PORT, timeout=.5):
-    try:
-        with socket.create_connection(("127.0.0.1", port), timeout=timeout):
-            return True
-    except OSError:
-        return False
-
-
-def rotate_log(path):
-    path = BASE / path
-    try:
-        if path.exists() and path.stat().st_size >= LOG_LIMIT:
-            old = path.with_suffix(path.suffix + ".1")
-            old.unlink(missing_ok=True)
-            path.replace(old)
-    except OSError:
-        pass
-
-
-def stop_process(binary):
-    pid = pid_of(binary)
-    if not pid:
-        return
-    try:
-        os.kill(pid, signal.SIGTERM)
-    except ProcessLookupError:
-        return
-    for _ in range(30):
-        if pid_of(binary) != pid:
-            return
-        time.sleep(.1)
-    try:
-        os.kill(pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
-    for _ in range(10):
-        if pid_of(binary) != pid:
-            return
-        time.sleep(.1)
-    raise RuntimeError(f"Unable to stop stale process: {binary.name} (PID {pid})")
+    target = str(binary)
+    for p in Path("/proc").iterdir():
+        if p.name.isdigit():
+            try:
+                if (p / "cmdline").read_bytes().split(b"\0", 1)[0].decode() == target:
+                    return int(p.name)
+            except (OSError, ValueError):
+                pass
 
 
 def run(binary, args, log, restart=False):
     pid = pid_of(binary)
     if pid and restart:
-        stop_process(binary)
-        pid = None
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pid = None
+        if pid:
+            for _ in range(20):
+                time.sleep(.15)
+                if not pid_of(binary):
+                    break
+            pid = pid_of(binary)
     if pid:
         return pid
-
-    log_path = BASE / log
-    rotate_log(log)
-    with log_path.open("ab") as stream:
-        proc = subprocess.Popen(
-            [str(binary), *args],
-            cwd=BASE,
-            stdin=subprocess.DEVNULL,
-            stdout=stream,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-            close_fds=True,
-        )
-    for _ in range(10):
-        time.sleep(.2)
-        if proc.poll() is not None:
-            detail = log_path.read_text(errors="ignore")[-3000:]
-            raise RuntimeError(detail or f"{binary.name} exited with code {proc.returncode}")
-        found = pid_of(binary)
-        if found:
-            return found
-    raise RuntimeError(f"{binary.name} started but its process could not be verified")
-
-
-def tunnel_ready():
-    try:
-        req = urllib.request.Request(f"http://{CF_METRICS}/ready")
-        with urllib.request.urlopen(req, timeout=1.5) as response:
-            return response.status == 200
-    except Exception:
-        return False
+    with (BASE / log).open("ab") as f:
+        proc = subprocess.Popen([str(binary), *args], cwd=BASE, stdin=subprocess.DEVNULL,
+                                stdout=f, stderr=subprocess.STDOUT, start_new_session=True)
+    time.sleep(.6)
+    if proc.poll() is not None:
+        raise RuntimeError((BASE / log).read_text(errors="ignore")[-2000:])
+    return proc.pid
 
 
 def setup():
-    # Streamlit reruns this function; serialize all service mutations across sessions.
-    with LOCK_FILE.open("a+") as lock:
-        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-        try:
-            uid, token, domain = (str(st.secrets[k]).strip() for k in ("UUID", "TOKEN", "DOMAIN"))
-            domain = domain.removeprefix("https://").removeprefix("http://").rstrip("/")
-            arch = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}.get(platform.machine().lower())
-            if not uid or not token or not domain or not arch:
-                raise RuntimeError("Check UUID, TOKEN, DOMAIN and CPU architecture in Secrets")
-
-            sb = binary("SagerNet/sing-box", rf"sing-box-.*-linux-{arch}\.tar\.gz$", "sing-box")
-            cf = binary("cloudflare/cloudflared", rf"cloudflared-linux-{arch}$", "cloudflared")
-
-            path = "/" + uid[:8]
-            config = {
-                "log": {"level": "error"},
-                "inbounds": [{
-                    "type": "vless", "tag": "vless-in", "listen": "127.0.0.1",
-                    "listen_port": PORT, "users": [{"uuid": uid}],
-                    "transport": {"type": "ws", "path": path},
-                    "multiplex": {"enabled": True, "padding": False},
-                }],
-                "outbounds": [{"type": "direct", "tag": "direct"}],
-            }
-            raw = json.dumps(config, indent=2)
-            digest = hashlib.sha256(raw.encode()).hexdigest()
-            stamp, cfg = BASE / "sb.sha256", BASE / "sb.json"
-            config_changed = not stamp.exists() or stamp.read_text().strip() != digest
-            if config_changed or not cfg.exists():
-                temp_cfg = cfg.with_suffix(".json.tmp")
-                temp_cfg.write_text(raw)
-                temp_cfg.replace(cfg)
-                check = subprocess.run(
-                    [str(sb), "check", "-c", str(cfg)],
-                    cwd=BASE, capture_output=True, text=True, timeout=15,
-                )
-                if check.returncode:
-                    raise RuntimeError(check.stderr or check.stdout or "sing-box config validation failed")
-
-            sbpid = run(sb, ["run", "-c", str(cfg)], "sing-box.log",
-                        restart=config_changed or not port_ready())
-            # Do not mark a configuration applied until the local listener is actually up.
-            for _ in range(25):
-                if port_ready():
-                    break
-                time.sleep(.2)
-            if not port_ready():
-                raise RuntimeError("sing-box process is running but local port 49999 is not accepting connections")
-            stamp.write_text(digest)
-
-            token_digest = hashlib.sha256(token.encode()).hexdigest()
-            cf_stamp = BASE / "cf-token.sha256"
-            cf_started = BASE / "cf-started"
-            token_changed = not cf_stamp.exists() or cf_stamp.read_text().strip() != token_digest
-            existing_cf = pid_of(cf)
-            ready = tunnel_ready() if existing_cf and not token_changed else False
-            try:
-                age = time.time() - float(cf_started.read_text().strip())
-            except (OSError, ValueError):
-                age = 999999
-            # Give a newly launched tunnel time to register; restart a persistently
-            # unready tunnel no more than once per 30 seconds.
-            stale_tunnel = bool(existing_cf and not ready and age > 30)
-            restart_cf = token_changed or stale_tunnel or not existing_cf
-            cf_args = [
-                "tunnel", "--metrics", CF_METRICS, "--no-autoupdate",
-                "--protocol", "auto", "run", "--token", token,
-            ]
-            cfpid = run(cf, cf_args, "cloudflared.log", restart=restart_cf)
-            if restart_cf:
-                cf_started.write_text(str(time.time()))
-                for _ in range(20):
-                    if tunnel_ready():
-                        break
-                    if pid_of(cf) != cfpid:
-                        raise RuntimeError("cloudflared exited during tunnel startup; inspect cloudflared.log")
-                    time.sleep(.5)
-            cf_stamp.write_text(token_digest)
-            return uid, domain, path, sbpid, cfpid
-        finally:
-            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+    uid, token, domain = (str(st.secrets[k]).strip() for k in ("UUID", "TOKEN", "DOMAIN"))
+    domain = domain.removeprefix("https://").removeprefix("http://").rstrip("/")
+    arch = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}.get(platform.machine().lower())
+    if not uid or not token or not domain or not arch:
+        raise RuntimeError("Check UUID, TOKEN, DOMAIN and CPU architecture in Secrets")
+    sb = binary("SagerNet/sing-box", rf"sing-box-.*-linux-{arch}\.tar\.gz$", "sing-box")
+    cf = binary("cloudflare/cloudflared", rf"cloudflared-linux-{arch}$", "cloudflared")
+    path = "/" + uid[:8]
+    config = {"log":{"level":"error"},"inbounds":[{"type":"vless","tag":"vless-in","listen":"127.0.0.1","listen_port":PORT,"users":[{"uuid":uid}],"transport":{"type":"ws","path":path},"multiplex":{"enabled":True,"padding":False}}],"outbounds":[{"type":"direct","tag":"direct"}]}
+    raw = json.dumps(config, indent=2)
+    digest = hashlib.sha256(raw.encode()).hexdigest()
+    stamp, cfg = BASE / "sb.sha256", BASE / "sb.json"
+    changed = not stamp.exists() or stamp.read_text().strip() != digest
+    if changed or not cfg.exists():
+        cfg.write_text(raw)
+        check = subprocess.run([str(sb), "check", "-c", str(cfg)], cwd=BASE,
+                               capture_output=True, text=True, timeout=15)
+        if check.returncode:
+            raise RuntimeError(check.stderr or check.stdout or "sing-box config validation failed")
+        stamp.write_text(digest)
+    sbpid = run(sb, ["run", "-c", str(cfg)], "sing-box.log", changed)
+    cfpid = run(cf, ["tunnel", "--no-autoupdate", "--protocol", "auto", "run", "--token", token],
+                "cloudflared.log")
+    return uid, domain, path, sbpid, cfpid
 
 
 def main():
