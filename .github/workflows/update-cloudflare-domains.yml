@@ -46,19 +46,19 @@ jobs:
           fetch "https://bestcf.tools12345.com/domain/qms/all.txt" \
             tmp/02-qms-all.txt
 
-          fetch "https://bestcf.tools12345.com/domain/ygkkk/all.txt" \
-            tmp/03-ygkkk-all.txt
-
           # ========== IP 采集来源 ==========
 
           fetch "https://bestcf.tools12345.com/xinyitang3/ipv4.txt" \
             tmp/01-xinyitang3-ip.txt
 
-          fetch "https://bestcf.tools12345.com/tiancheng/mini.txt" \
-            tmp/02-mini.txt
-
           fetch "https://bestcf.tools12345.com/gslege/Cfxyz.txt" \
-            tmp/03-gslege-ip.txt
+            tmp/02-gslege-ip.txt
+
+          fetch "https://bestcf.tools12345.com/cmliu/all.txt" \
+            tmp/03-cmliu-ip.txt
+
+          fetch "https://bestcf.tools12345.com/tiancheng/mini.txt" \
+            tmp/04-tiancheng-ip.txt
 
           # 每个来源独立从排序列表中间向两侧取 5 条。
           # 固定域名优先写入；所有来源全局去重；不设置最终总量上限。
@@ -149,20 +149,20 @@ jobs:
           : > tmp/no-fixed-domains.txt
           select_centered 5 tmp/domain-result.txt tmp/fixed-domains.txt \
             tmp/01-vps789-top100.txt \
-            tmp/02-qms-all.txt \
-            tmp/03-ygkkk-all.txt
+            tmp/02-qms-all.txt
 
           select_centered 5 tmp/ip-result.txt tmp/no-fixed-domains.txt \
             tmp/01-xinyitang3-ip.txt \
-            tmp/02-luoli-ip.txt \
-            tmp/03-gslege-ip.txt
+            tmp/02-gslege-ip.txt \
+            tmp/03-cmliu-ip.txt \
+            tmp/04-tiancheng-ip.txt
 
           # ========== 最终文件 ==========
 
           cat tmp/domain-result.txt tmp/ip-result.txt > IP
 
           echo "================================"
-          echo "固定域名: 8 条（去重前）"
+          echo "固定域名: $(wc -l < tmp/fixed-domains.txt)"
           echo "域名总数: $(wc -l < tmp/domain-result.txt)"
           echo "IP 总数: $(wc -l < tmp/ip-result.txt)"
           echo "最终数量: $(wc -l < IP)"
