@@ -92,15 +92,14 @@ def run(binary, args, log, restart=False):
             os.kill(pid, 15)
         except ProcessLookupError:
             pid = None
-        if pid:
-            for _ in range(20):
-                time.sleep(.15)
-                if not pid_of(binary):
-                    break
+        for _ in range(20):
+            if not pid:
+                break
+            time.sleep(.15)
             pid = pid_of(binary)
     if pid:
         return pid
-    with (BASE / log).open("ab") as f:
+    with open(BASE / log, "ab") as f:
         proc = subprocess.Popen([str(binary), *args], cwd=BASE, stdin=subprocess.DEVNULL,
                                 stdout=f, stderr=subprocess.STDOUT, start_new_session=True)
     time.sleep(.6)
