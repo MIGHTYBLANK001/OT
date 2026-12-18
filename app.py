@@ -191,7 +191,7 @@ def setup():
             if not uid or not token or not domain or not arch:
                 raise RuntimeError("Check UUID, TOKEN, DOMAIN and CPU architecture in Secrets")
 
-            sb = binary("SagerNet/sing-box", rf"sing-box-.*-linux-{arch}\\.tar\\.gz$", "sing-box")
+            sb = binary("SagerNet/sing-box", rf"sing-box-.*-linux-{arch}\.tar\.gz$", "sing-box")
             cf = binary("cloudflare/cloudflared", rf"cloudflared-linux-{arch}$", "cloudflared")
 
             path = "/" + uid[:8]
@@ -233,19 +233,31 @@ def setup():
 
             token_digest = hashlib.sha256(token.encode()).hexdigest()
             cf_stamp = BASE / "cf-token.sha256"
+            cf_started = BASE / "cf-started"
             token_changed = not cf_stamp.exists() or cf_stamp.read_text().strip() != token_digest
+            existing_cf = pid_of(cf)
+            ready = tunnel_ready() if existing_cf and not token_changed else False
+            try:
+                age = time.time() - float(cf_started.read_text().strip())
+            except (OSError, ValueError):
+                age = 999999
+            # Give a newly launched tunnel time to register; restart a persistently
+            # unready tunnel no more than once per 30 seconds.
+            stale_tunnel = bool(existing_cf and not ready and age > 30)
+            restart_cf = token_changed or stale_tunnel or not existing_cf
             cf_args = [
                 "tunnel", "--metrics", CF_METRICS, "--no-autoupdate",
                 "--protocol", "auto", "run", "--token", token,
             ]
-            cfpid = run(cf, cf_args, "cloudflared.log", restart=token_changed)
-            # A short startup grace avoids treating initial tunnel registration as a failure.
-            for _ in range(20):
-                if tunnel_ready():
-                    break
-                if pid_of(cf) != cfpid:
-                    raise RuntimeError("cloudflared exited during tunnel startup; inspect cloudflared.log")
-                time.sleep(.5)
+            cfpid = run(cf, cf_args, "cloudflared.log", restart=restart_cf)
+            if restart_cf:
+                cf_started.write_text(str(time.time()))
+                for _ in range(20):
+                    if tunnel_ready():
+                        break
+                    if pid_of(cf) != cfpid:
+                        raise RuntimeError("cloudflared exited during tunnel startup; inspect cloudflared.log")
+                    time.sleep(.5)
             cf_stamp.write_text(token_digest)
             return uid, domain, path, sbpid, cfpid
         finally:
