@@ -79,7 +79,7 @@ def binary(repo, pattern, name):
 def pid_of(binary):
     for p in Path("/proc").glob("[0-9]*"):
         try:
-            if (p / "cmdline").read_bytes().split(bytes([0]), 1)[0].decode() == str(binary):
+            if (p / "cmdline").read_bytes().split(b"\\0", 1)[0].decode() == str(binary):
                 return int(p.name)
         except OSError:
             pass
@@ -100,8 +100,7 @@ def run(binary, args, log, restart=False):
     if pid:
         return pid
     with open(BASE / log, "ab") as f:
-        proc = subprocess.Popen([str(binary), *args], cwd=BASE, stdin=subprocess.DEVNULL,
-                                stdout=f, stderr=subprocess.STDOUT, start_new_session=True)
+        proc = subprocess.Popen([str(binary), *args], cwd=BASE, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT, start_new_session=True)
     time.sleep(.6)
     if proc.poll() is not None:
         raise RuntimeError((BASE / log).read_text(errors="ignore")[-2000:])
