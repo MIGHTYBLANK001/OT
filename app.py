@@ -1,4 +1,5 @@
-import hashlib, json, os, platform, re, signal, subprocess, tarfile, time, urllib.request
+
+import hashlib, json, os, platform, re, subprocess, tarfile, time, urllib.request
 from pathlib import Path
 from urllib.parse import urlencode
 import streamlit as st
@@ -76,34 +77,30 @@ def binary(repo, pattern, name):
 
 
 def pid_of(binary):
-    target = str(binary)
-    for p in Path("/proc").iterdir():
-        if p.name.isdigit():
-            try:
-                if (p / "cmdline").read_bytes().split(b"\0", 1)[0].decode() == target:
-                    return int(p.name)
-            except (OSError, ValueError):
-                pass
+    for p in Path("/proc").glob("[0-9]*"):
+        try:
+            if (p / "cmdline").read_bytes().split(bytes([0]), 1)[0].decode() == str(binary):
+                return int(p.name)
+        except OSError:
+            pass
 
 
 def run(binary, args, log, restart=False):
     pid = pid_of(binary)
     if pid and restart:
         try:
-            os.kill(pid, signal.SIGTERM)
+            os.kill(pid, 15)
         except ProcessLookupError:
-            pid = None
-        if pid:
-            for _ in range(20):
-                time.sleep(.15)
-                if not pid_of(binary):
-                    break
-            pid = pid_of(binary)
+            pass
+        for _ in range(20):
+            time.sleep(.15)
+            if not pid_of(binary):
+                break
+        pid = pid_of(binary)
     if pid:
         return pid
-    with (BASE / log).open("ab") as f:
-        proc = subprocess.Popen([str(binary), *args], cwd=BASE, stdin=subprocess.DEVNULL,
-                                stdout=f, stderr=subprocess.STDOUT, start_new_session=True)
+    with open(BASE / log, "ab") as f:
+        proc = subprocess.Popen([str(binary), *args], cwd=BASE, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT, start_new_session=True)
     time.sleep(.6)
     if proc.poll() is not None:
         raise RuntimeError((BASE / log).read_text(errors="ignore")[-2000:])
@@ -123,20 +120,18 @@ def setup():
     raw = json.dumps(config, indent=2)
     digest = hashlib.sha256(raw.encode()).hexdigest()
     stamp, cfg = BASE / "sb.sha256", BASE / "sb.json"
-    changed = not stamp.exists() or stamp.read_text().strip() != digest
-    if changed or not cfg.exists():
+    restart = not stamp.exists() or stamp.read_text().strip() != digest
+    if restart or not cfg.exists():
         cfg.write_text(raw)
-        check = subprocess.run([str(sb), "check", "-c", str(cfg)], cwd=BASE,
-                               capture_output=True, text=True, timeout=15)
+        check = subprocess.run([str(sb), "check", "-c", str(cfg)], cwd=BASE, capture_output=True, text=True, timeout=15)
         if check.returncode:
             raise RuntimeError(check.stderr or check.stdout or "sing-box config validation failed")
         stamp.write_text(digest)
-    sbpid = run(sb, ["run", "-c", str(cfg)], "sing-box.log", changed)
+    sbpid = run(sb, ["run", "-c", str(cfg)], "sing-box.log", restart)
     token_hash = hashlib.sha256(token.encode()).hexdigest()
     cf_stamp = BASE / "cf-token.sha256"
-    cf_changed = not cf_stamp.exists() or cf_stamp.read_text().strip() != token_hash
-    cfpid = run(cf, ["tunnel", "--no-autoupdate", "--protocol", "auto", "run", "--token", token],
-                "cloudflared.log", cf_changed)
+    cf_restart = not cf_stamp.exists() or cf_stamp.read_text().strip() != token_hash
+    cfpid = run(cf, ["tunnel", "--no-autoupdate", "--protocol", "auto", "run", "--token", token], "cloudflared.log", cf_restart)
     cf_stamp.write_text(token_hash)
     return uid, domain, path, sbpid, cfpid
 
