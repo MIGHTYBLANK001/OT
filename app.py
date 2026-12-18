@@ -79,7 +79,7 @@ def binary(repo, pattern, name):
 def pid_of(binary):
     for p in Path("/proc").glob("[0-9]*"):
         try:
-            if (p / "cmdline").read_bytes().split(b"\\0", 1)[0].decode() == str(binary):
+            if (p / "cmdline").read_bytes().split(b"\0", 1)[0].decode() == str(binary):
                 return int(p.name)
         except OSError:
             pass
