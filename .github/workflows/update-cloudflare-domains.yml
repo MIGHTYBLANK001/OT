@@ -31,12 +31,9 @@ jobs:
           # ========== 固定域名 ==========
 
           cat > tmp/fixed-domains.txt <<'EOF'
-          www.visa.cn
           mfa.gov.ua
           www.shopify.com
           store.ubi.com
-          staticdelivery.nexusmods.com
-          time.is
           icook.hk
           icook.tw
           EOF
