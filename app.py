@@ -119,8 +119,8 @@ def setup():
     raw = json.dumps(config, indent=2)
     digest = hashlib.sha256(raw.encode()).hexdigest()
     stamp, cfg = BASE / "sb.sha256", BASE / "sb.json"
-    restart = not stamp.exists() or stamp.read_text().strip() != digest
-    if restart or not cfg.exists():
+    restart = not stamp.exists() or stamp.read_text().strip() != digest or not cfg.exists()
+    if restart:
         cfg.write_text(raw)
         check = subprocess.run([str(sb), "check", "-c", str(cfg)], cwd=BASE, capture_output=True, text=True, timeout=15)
         if check.returncode:
