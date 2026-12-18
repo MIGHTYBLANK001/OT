@@ -91,16 +91,18 @@ def run(binary, args, log, restart=False):
         try:
             os.kill(pid, 15)
         except ProcessLookupError:
-            pass
-        for _ in range(20):
-            time.sleep(.15)
-            if not pid_of(binary):
-                break
-        pid = pid_of(binary)
+            pid = None
+        if pid:
+            for _ in range(20):
+                time.sleep(.15)
+                if not pid_of(binary):
+                    break
+            pid = pid_of(binary)
     if pid:
         return pid
-    with open(BASE / log, "ab") as f:
-        proc = subprocess.Popen([str(binary), *args], cwd=BASE, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT, start_new_session=True)
+    with (BASE / log).open("ab") as f:
+        proc = subprocess.Popen([str(binary), *args], cwd=BASE, stdin=subprocess.DEVNULL,
+                                stdout=f, stderr=subprocess.STDOUT, start_new_session=True)
     time.sleep(.6)
     if proc.poll() is not None:
         raise RuntimeError((BASE / log).read_text(errors="ignore")[-2000:])
