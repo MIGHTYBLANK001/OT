@@ -89,7 +89,7 @@ def setup():
     uid, token, domain = (str(st.secrets[k]).strip() for k in ("UUID", "TOKEN", "DOMAIN"))
     domain = domain.removeprefix("https://").removeprefix("http://").rstrip("/")
     arch = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}[platform.machine().lower()]
-    sb = binary("SagerNet/sing-box", rf"sing-box-.*-linux-{arch}\\.tar\\.gz$", "sing-box")
+    sb = binary("SagerNet/sing-box", rf"sing-box-.*-linux-{arch}\.tar\.gz$", "sing-box")
     cf = binary("cloudflare/cloudflared", rf"cloudflared-linux-{arch}$", "cloudflared")
     path = "/" + uid[:8]
     config = {
