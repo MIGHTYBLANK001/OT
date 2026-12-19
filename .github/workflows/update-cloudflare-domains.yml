@@ -63,8 +63,9 @@ jobs:
           fetch "https://raw.githubusercontent.com/MIGHTYBLANK001/OT/refs/heads/main/cfst/cu.txt" \
             tmp/05-cfst-cu-ip.txt
 
-          # 每个来源独立从排序列表中间向两侧取 5 条。
-          # 固定域名优先写入；所有来源全局去重；不设置最终总量上限。
+          # 每个普通来源从排序列表中间向两侧提取指定条数；数量设为 0 时提取全部。
+          # 固定域名优先；IP 来源顺序为 CT、CU（全部），再到其他来源（各 3 条）。
+          # 所有来源全局去重；不设置最终总量上限。
           select_centered() {
             local per_source="$1"
             local output="$2"
@@ -134,10 +135,11 @@ jobs:
                   add(value)
                   if len(result) > before:
                       source_added += 1
-                  if source_added >= per_source:
+                  if per_source > 0 and source_added >= per_source:
                       break
 
-              print(f"{path}: 取出 {source_added} 条（来源有效数据 {n} 条）")
+              limit_text = "全部" if per_source == 0 else str(per_source)
+              print(f"{path}: 提取 {source_added} 条（要求 {limit_text}，来源有效数据 {n} 条）")
 
           with open(output, "w", encoding="utf-8") as f:
               for value in result:
@@ -150,16 +152,16 @@ jobs:
           # ========== 分别生成域名和 IP ==========
 
           : > tmp/no-fixed-domains.txt
-          select_centered 5 tmp/domain-result.txt tmp/fixed-domains.txt \
+          select_centered 3 tmp/domain-result.txt tmp/fixed-domains.txt \
             tmp/01-vps789-top100.txt \
             tmp/02-qms-all.txt
 
-          select_centered 5 tmp/ip-result.txt tmp/no-fixed-domains.txt \
+          select_centered 0 tmp/ip-result.txt tmp/no-fixed-domains.txt \
+            tmp/04-cfst-ct-ip.txt \
+            tmp/05-cfst-cu-ip.txt \
             tmp/01-xinyitang3-ip.txt \
             tmp/02-gslege-ip.txt \
-            tmp/03-tiancheng-ip.txt \
-            tmp/04-cfst-ct-ip.txt \
-            tmp/05-cfst-cu-ip.txt
+            tmp/03-tiancheng-ip.txt
 
           # ========== 最终文件 ==========
 
