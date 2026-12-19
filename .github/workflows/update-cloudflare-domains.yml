@@ -31,9 +31,7 @@ jobs:
           # ========== 固定域名 ==========
 
           cat > tmp/fixed-domains.txt <<'EOF'
-          mfa.gov.ua
           www.shopify.com
-          store.ubi.com
           icook.hk
           icook.tw
           EOF
