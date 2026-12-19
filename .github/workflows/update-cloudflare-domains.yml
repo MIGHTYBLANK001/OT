@@ -54,11 +54,14 @@ jobs:
           fetch "https://bestcf.tools12345.com/gslege/Cfxyz.txt" \
             tmp/02-gslege-ip.txt
 
-          fetch "https://bestcf.tools12345.com/cmliu/all.txt" \
-            tmp/03-cmliu-ip.txt
-
           fetch "https://bestcf.tools12345.com/tiancheng/mini.txt" \
-            tmp/04-tiancheng-ip.txt
+            tmp/03-tiancheng-ip.txt
+
+          fetch "https://raw.githubusercontent.com/MIGHTYBLANK001/OT/refs/heads/main/cfst/ct.txt" \
+            tmp/04-cfst-ct-ip.txt
+
+          fetch "https://raw.githubusercontent.com/MIGHTYBLANK001/OT/refs/heads/main/cfst/cu.txt" \
+            tmp/05-cfst-cu-ip.txt
 
           # 每个来源独立从排序列表中间向两侧取 5 条。
           # 固定域名优先写入；所有来源全局去重；不设置最终总量上限。
@@ -154,8 +157,9 @@ jobs:
           select_centered 5 tmp/ip-result.txt tmp/no-fixed-domains.txt \
             tmp/01-xinyitang3-ip.txt \
             tmp/02-gslege-ip.txt \
-            tmp/03-cmliu-ip.txt \
-            tmp/04-tiancheng-ip.txt
+            tmp/03-tiancheng-ip.txt \
+            tmp/04-cfst-ct-ip.txt \
+            tmp/05-cfst-cu-ip.txt
 
           # ========== 最终文件 ==========
 
