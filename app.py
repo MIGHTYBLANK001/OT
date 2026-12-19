@@ -1,5 +1,5 @@
 
-import hashlib, json, os, platform, re, subprocess, tarfile, time, urllib.request
+import json, os, platform, re, subprocess, tarfile, urllib.request
 from pathlib import Path
 from urllib.parse import urlencode
 import streamlit as st
@@ -76,57 +76,35 @@ def binary(repo, pattern, name):
     return path
 
 
-def pid_of(binary):
-    for p in Path("/proc").glob("[0-9]*"):
-        try:
-            if (p / "cmdline").read_bytes().split(b"\0", 1)[0].decode() == str(binary):
-                return int(p.name)
-        except OSError: pass
-
-
-def run(binary, args, log, restart=False):
-    pid = pid_of(binary)
-    if pid and restart:
-        try:
-            os.kill(pid, 15)
-        except ProcessLookupError:
-            pid = None
-        for _ in range(20):
-            if not pid:
-                break
-            time.sleep(.15)
-            pid = pid_of(binary)
-    if pid:
-        return pid
+def run(binary, args, log):
     with open(BASE / log, "ab") as f:
-        proc = subprocess.Popen([str(binary), *args], cwd=BASE, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT, start_new_session=True)
-    time.sleep(.6)
-    if proc.poll() is not None:
-        raise RuntimeError((BASE / log).read_text(errors="ignore")[-2000:])
-    return proc.pid
+        return subprocess.Popen(
+            [str(binary), *args], cwd=BASE, stdin=subprocess.DEVNULL,
+            stdout=f, stderr=subprocess.STDOUT, start_new_session=True
+        ).pid
 
 
+@st.cache_resource
 def setup():
     uid, token, domain = (str(st.secrets[k]).strip() for k in ("UUID", "TOKEN", "DOMAIN"))
     domain = domain.removeprefix("https://").removeprefix("http://").rstrip("/")
-    arch = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}.get(platform.machine().lower())
-    if not uid or not token or not domain or not arch:
-        raise RuntimeError("Check UUID, TOKEN, DOMAIN and CPU architecture in Secrets")
-    sb = binary("SagerNet/sing-box", rf"sing-box-.*-linux-{arch}\.tar\.gz$", "sing-box")
+    arch = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}[platform.machine().lower()]
+    sb = binary("SagerNet/sing-box", rf"sing-box-.*-linux-{arch}\\.tar\\.gz$", "sing-box")
     cf = binary("cloudflare/cloudflared", rf"cloudflared-linux-{arch}$", "cloudflared")
     path = "/" + uid[:8]
-    config = {"log":{"level":"error"},"inbounds":[{"type":"vless","tag":"vless-in","listen":"127.0.0.1","listen_port":PORT,"users":[{"uuid":uid}],"transport":{"type":"ws","path":path},"multiplex":{"enabled":True,"padding":False}}],"outbounds":[{"type":"direct","tag":"direct"}]}
-    raw = json.dumps(config, indent=2)
-    digest = hashlib.sha256(raw.encode()).hexdigest()
-    stamp, cfg = BASE / "sb.sha256", BASE / "sb.json"
-    restart = not stamp.exists() or stamp.read_text().strip() != digest or not cfg.exists()
-    if restart:
-        cfg.write_text(raw)
-        check = subprocess.run([str(sb), "check", "-c", str(cfg)], cwd=BASE, capture_output=True, text=True, timeout=15)
-        if check.returncode:
-            raise RuntimeError(check.stderr or check.stdout or "sing-box config validation failed")
-        stamp.write_text(digest)
-    sbpid = run(sb, ["run", "-c", str(cfg)], "sing-box.log", restart)
+    config = {
+        "log": {"level": "error"},
+        "inbounds": [{
+            "type": "vless", "tag": "vless-in", "listen": "127.0.0.1",
+            "listen_port": PORT, "users": [{"uuid": uid}],
+            "transport": {"type": "ws", "path": path},
+            "multiplex": {"enabled": True, "padding": False}
+        }],
+        "outbounds": [{"type": "direct", "tag": "direct"}]
+    }
+    cfg = BASE / "sb.json"
+    cfg.write_text(json.dumps(config, indent=2))
+    sbpid = run(sb, ["run", "-c", str(cfg)], "sing-box.log")
     cfpid = run(cf, ["tunnel", "--no-autoupdate", "--protocol", "auto", "run", "--token", token], "cloudflared.log")
     return uid, domain, path, sbpid, cfpid
 
