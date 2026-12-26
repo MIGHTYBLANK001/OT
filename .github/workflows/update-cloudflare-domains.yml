@@ -96,7 +96,7 @@ jobs:
           append_source("tmp/04-gslege-ip.txt", 3, True)
           append_source("tmp/05-tiancheng-ip.txt", 3, True)
 
-          Path("IP").write_text("".join(f"{v}#{v}\\n" for v in result), encoding="utf-8")
+          Path("IP").write_text("".join(f"{v}#{v}\n" for v in result), encoding="utf-8")
           print(f"最终 IP 数量: {len(result)}")
           PY
 
