@@ -3,7 +3,7 @@ name: Update Cloudflare Preferred IPs
 on:
   workflow_dispatch:
   schedule:
-    - cron: "11 */2 * * *"
+    - cron: "17 */4 * * *"
 
 permissions:
   contents: write
